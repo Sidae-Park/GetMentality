@@ -26,17 +26,35 @@ namespace GetMentality
         };
         [SerializeField, Min(1)] private int inventorySlots = 10;
         [SerializeField] private bool showHand = true;
+        // Opening dialogue: add more lines here (or in the Inspector) to extend it.
+        [SerializeField, TextArea] private string[] dialogueLines =
+        {
+            "-누군가의 방문이다.",
+            "-그 일 이후로 얼마나 시간이 흐른거지?"
+        };
+        [SerializeField, Min(1)] private float charactersPerSecond = 20f;
+        // Clickable envelope on the desk, as fractions of the first room's image (x, y, width, height).
+        [SerializeField] private Rect letterArea = new Rect(0.475f, 0.61f, 0.145f, 0.08f);
 
         public int CurrentRoomIndex { get; private set; }
         public bool IsInventoryOpen { get; private set; }
+        public bool IsDialogueOpen => dialogueBox != null && dialogueIndex < dialogueLines.Length;
         public event Action<int> RoomChanged;
         public event Action<bool> InventoryChanged;
+        public bool IsLetterClicked { get; private set; }
+        public event Action LetterClicked;
 
         private UIDocument document;
         private PanelSettings panelSettings;
         private VisualElement root, overlay;
         private Image room;
         private Button previous, next, inventoryButton, closeButton;
+        private VisualElement dialogueBox;
+        private Label dialogueText, dialogueHint;
+        private int dialogueIndex;
+        private float typedCharacters;
+        private VisualElement letter;
+        private IVisualElementScheduledItem sparkle;
 
         private void OnEnable()
         {
@@ -62,6 +80,7 @@ namespace GetMentality
             CurrentRoomIndex = Mathf.Clamp(CurrentRoomIndex, 0, rooms.Length - 1);
             RefreshRoom();
             SetInventoryOpen(false);
+            ShowDialogueLine(0);
         }
 
         private void BuildUI()
@@ -70,6 +89,13 @@ namespace GetMentality
             room = new Image { scaleMode = ScaleMode.ScaleToFit, pickingMode = PickingMode.Ignore };
             room.AddToClassList("room");
             root.Add(room);
+
+            // The envelope is part of the room picture, so an invisible box sits on top of it.
+            letter = Element(room, "letter");
+            letter.RegisterCallback<ClickEvent>(_ => ClickLetter());
+            room.RegisterCallback<GeometryChangedEvent>(_ => PlaceLetter());
+            sparkle = letter.schedule.Execute(() => letter.ToggleInClassList("letter-glow")).Every(600);
+            sparkle.Pause();
 
             if (showHand)
             {
@@ -106,12 +132,26 @@ namespace GetMentality
             inventoryButton = Button(root, "INVENTORY  [I]  +", ToggleInventory);
             inventoryButton.AddToClassList("inventory-toggle");
             closeButton = inventoryButton;
+
+            // Added last so the dialogue box is drawn above everything else.
+            dialogueBox = Element(root, "dialogue-box");
+            dialogueText = new Label();
+            dialogueText.AddToClassList("dialogue-text");
+            dialogueBox.Add(dialogueText);
+            dialogueHint = new Label("[SPACE]");
+            dialogueHint.AddToClassList("dialogue-hint");
+            dialogueBox.Add(dialogueHint);
         }
 
         private void Update()
         {
             var keyboard = Keyboard.current;
             if (keyboard == null) return;
+            if (IsDialogueOpen)
+            {
+                UpdateDialogue(keyboard.spaceKey.wasPressedThisFrame);
+                return;
+            }
             if (keyboard.escapeKey.wasPressedThisFrame && IsInventoryOpen)
             {
                 SetInventoryOpen(false);
@@ -125,6 +165,71 @@ namespace GetMentality
             if (IsInventoryOpen) return;
             if (keyboard.leftArrowKey.wasPressedThisFrame) Navigate(-1);
             else if (keyboard.rightArrowKey.wasPressedThisFrame) Navigate(1);
+        }
+
+        private void UpdateDialogue(bool spacePressed)
+        {
+            var line = dialogueLines[dialogueIndex];
+            if (typedCharacters < line.Length)
+            {
+                // Typewriter effect; the first Space finishes the current line at once.
+                typedCharacters = spacePressed ? line.Length : typedCharacters + charactersPerSecond * Time.deltaTime;
+                var shown = Mathf.Min(line.Length, (int)typedCharacters);
+                dialogueText.text = line.Substring(0, shown);
+                dialogueHint.visible = shown == line.Length;
+                return;
+            }
+            if (spacePressed) ShowDialogueLine(dialogueIndex + 1);
+        }
+
+        private void ShowDialogueLine(int index)
+        {
+            dialogueIndex = index;
+            typedCharacters = 0;
+            dialogueText.text = "";
+            dialogueHint.visible = false;
+            dialogueBox.style.display = IsDialogueOpen ? DisplayStyle.Flex : DisplayStyle.None;
+            RefreshLetter();
+        }
+
+        private void RefreshLetter()
+        {
+            // Sparkles in the first room after the dialogue, until it is clicked.
+            var show = !IsDialogueOpen && !IsLetterClicked && CurrentRoomIndex == 0;
+            letter.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+            if (show)
+            {
+                PlaceLetter();
+                sparkle.Resume();
+            }
+            else
+            {
+                sparkle.Pause();
+                letter.RemoveFromClassList("letter-glow");
+            }
+        }
+
+        private void PlaceLetter()
+        {
+            // The picture is scaled to fit, so find where it is actually drawn on screen.
+            var size = room.contentRect.size;
+            if (room.image == null || !(size.x > 0 && size.y > 0)) return;
+            var picture = new Vector2(room.image.width, room.image.height);
+            picture *= Mathf.Min(size.x / picture.x, size.y / picture.y);
+            var offset = (size - picture) / 2;
+            letter.style.left = offset.x + letterArea.x * picture.x;
+            letter.style.top = offset.y + letterArea.y * picture.y;
+            letter.style.width = letterArea.width * picture.x;
+            letter.style.height = letterArea.height * picture.y;
+        }
+
+        private void ClickLetter()
+        {
+            if (IsLetterClicked) return;
+            IsLetterClicked = true;
+            RefreshLetter();
+            Debug.Log("Letter clicked.", this);
+            LetterClicked?.Invoke();
         }
 
         public void ToggleInventory() => SetInventoryOpen(!IsInventoryOpen);
@@ -161,6 +266,7 @@ namespace GetMentality
             room.style.backgroundColor = view.image != null ? Color.black : view.background;
             root.EnableInClassList("image-room", view.image != null);
             RefreshNavigation();
+            if (dialogueBox != null) RefreshLetter();
         }
 
         private void RefreshNavigation()
@@ -193,6 +299,9 @@ namespace GetMentality
             IsInventoryOpen = false;
             root?.Clear();
             overlay = null;
+            dialogueBox = null;
+            letter = null;
+            sparkle = null;
             if (document != null)
             {
                 document.enabled = false;
