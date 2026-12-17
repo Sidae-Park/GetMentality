@@ -92,7 +92,7 @@ namespace GetMentality
             Add(scene);
             targets.Clear();
             scene.image = Resources.Load<Texture2D>(view == View.Lobby || view == View.Choice ? "Lobby" :
-                view == View.Basement ? "GeneratorDoor" :
+                view == View.Basement ? "Basement" :
                 view == View.Lock ? "DrawerClosed" :
                 view == View.OpenDrawer ? "DrawerOpen" : "FrontDesk");
             Fit();
@@ -119,7 +119,9 @@ namespace GetMentality
                     Control(choice, "로비에 머문다", () => Show(View.Lobby));
                     break;
                 case View.Basement:
-                    Spot("비상발전기실", 34, 13, 32, 78, Door);
+                    Spot("비상발전기실 문", 80, 24, 12, 28, Door);
+                    Spot("발전기 제어반", 62, 28, 17, 15, Door);
+                    Spot("잠금 장치", 48, 27, 4, 10, Door);
                     break;
                 case View.Desk:
                     Spot("노트북", 34, 0, 32, 41, InspectLaptop);
@@ -232,9 +234,9 @@ namespace GetMentality
 
         private void Door()
         {
+            checkedDoor = true;
             if (!hasKey)
             {
-                checkedDoor = true;
                 Say("비상발전기실 문이 잠겨 있다.", "열쇠라면 1층 안내 데스크에 있을지도 몰라.");
                 return;
             }
@@ -314,13 +316,6 @@ namespace GetMentality
             display.RemoveFromClassList("denied");
             if (key == '✓' || key == '#')
             {
-                if (!hasGuide)
-                {
-                    digits = "";
-                    display.text = "— — — —";
-                    Say(guideAppeared ? "데스크 위에 낯선 설계도가 있다. 먼저 챙겨 보자." : "아직 단서가 부족하다. 지하에 가 보자.");
-                    return;
-                }
                 if (digits == Code)
                 {
                     drawerOpen = true;
