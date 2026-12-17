@@ -12,6 +12,8 @@ namespace GetMentality
         [SerializeField] private GameObject roomUI;
         [SerializeField] private string[] videoFiles = { "Intro/Building.mp4", "Intro/WakingUp.mp4" };
         [SerializeField, Min(1)] private float prepareTimeout = 30f;
+        // Sound level of the opening movies (0 = silent, 1 = original).
+        [SerializeField, Range(0, 1)] private float volume = 0.6f;
 
         private VideoPlayer player;
         private UIDocument document;
@@ -81,6 +83,8 @@ namespace GetMentality
                 videoTexture.Create();
                 player.targetTexture = videoTexture;
                 videoImage.image = videoTexture;
+                for (ushort track = 0; track < player.audioTrackCount; track++)
+                    player.SetDirectAudioVolume(track, volume);
                 player.Play();
                 while (!finished && !failed) yield return null;
                 // Freeze the final frame while preparing the next movie.

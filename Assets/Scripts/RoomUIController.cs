@@ -2,6 +2,7 @@ using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
+using UnityEngine.Video;
 
 namespace GetMentality
 {
@@ -29,16 +30,50 @@ namespace GetMentality
         // Opening dialogue: add more lines here (or in the Inspector) to extend it.
         [SerializeField, TextArea] private string[] dialogueLines =
         {
-            "-누군가의 방문이다.",
-            "-그 일 이후로 얼마나 시간이 흐른거지?"
+            "누군가의 방문이다.",
+            "그 일 이후로 얼마나 시간이 흐른거지?",
+            "우편물을 확인해볼까"
         };
+        // Dialogue over the opened letter, before the ID card can be taken.
+        [SerializeField, TextArea] private string[] letterLines =
+        {
+            "이건.....",
+            "쥐새끼가 있었군.",
+            ".......",
+            "입장권은 잘 챙겨둬야지."
+        };
+        // Dialogue after the ID card is taken from the letter.
+        [SerializeField, TextArea] private string[] cardLines =
+        {
+            "인벤토리에 사원증을 넣었다."
+        };
+        // Dialogue when the ID card is clicked in the inventory.
+        [SerializeField, TextArea] private string[] inspectCardLines =
+        {
+            "그 녀석의 흔적이 남아있긴 할까?"
+        };
+        // ID card taped to the letter, as fractions of the letter image (x, y, width, height).
+        [SerializeField] private Rect cardArea = new Rect(0.47f, 0.15f, 0.41f, 0.25f);
+        // Dialogue shown after the letter has been read: edit these lines in the Inspector.
+        [SerializeField, TextArea] private string[] afterLetterLines =
+        {
+            "......",
+            "차키를 어디에 뒀더라."
+        };
+        // How long the letter takes to slide down to the centre of the screen.
+        [SerializeField, Min(0.1f)] private float letterRevealSeconds = 1.5f;
+        // Played after the letter dialogue ends, from Assets/StreamingAssets.
+        [SerializeField] private string endingVideo = "Intro/realintro.mp4";
+        // Seconds of black screen before the ending video starts.
+        [SerializeField, Min(0)] private float endingDelaySeconds = 3f;
         [SerializeField, Min(1)] private float charactersPerSecond = 20f;
         // Clickable envelope on the desk, as fractions of the first room's image (x, y, width, height).
         [SerializeField] private Rect letterArea = new Rect(0.475f, 0.61f, 0.145f, 0.08f);
 
         public int CurrentRoomIndex { get; private set; }
         public bool IsInventoryOpen { get; private set; }
-        public bool IsDialogueOpen => dialogueBox != null && dialogueIndex < dialogueLines.Length;
+        public bool IsDialogueOpen => dialogueBox != null && lines != null && dialogueIndex < lines.Length;
+        public bool IsLetterOpen => letterReveal >= 0;
         public event Action<int> RoomChanged;
         public event Action<bool> InventoryChanged;
         public bool IsLetterClicked { get; private set; }
@@ -51,10 +86,19 @@ namespace GetMentality
         private Button previous, next, inventoryButton, closeButton;
         private VisualElement dialogueBox;
         private Label dialogueText, dialogueHint;
+        private string[] lines;
         private int dialogueIndex;
         private float typedCharacters;
         private VisualElement letter;
-        private IVisualElementScheduledItem sparkle;
+        private VisualElement letterView;
+        private Image letterPaper;
+        private Label letterHint;
+        private float letterReveal = -1;
+        private VisualElement cardSpot, inventoryGrid;
+        private bool cardTaken;
+        private VisualElement endingView;
+        private VideoPlayer endingPlayer;
+        private RenderTexture endingTexture;
 
         private void OnEnable()
         {
@@ -80,6 +124,7 @@ namespace GetMentality
             CurrentRoomIndex = Mathf.Clamp(CurrentRoomIndex, 0, rooms.Length - 1);
             RefreshRoom();
             SetInventoryOpen(false);
+            lines = dialogueLines;
             ShowDialogueLine(0);
         }
 
@@ -94,8 +139,6 @@ namespace GetMentality
             letter = Element(room, "letter");
             letter.RegisterCallback<ClickEvent>(_ => ClickLetter());
             room.RegisterCallback<GeometryChangedEvent>(_ => PlaceLetter());
-            sparkle = letter.schedule.Execute(() => letter.ToggleInClassList("letter-glow")).Every(600);
-            sparkle.Pause();
 
             if (showHand)
             {
@@ -121,10 +164,10 @@ namespace GetMentality
                 if (evt.target == overlay) SetInventoryOpen(false);
             });
             var panel = Element(overlay, "inventory-panel");
-            var grid = Element(panel, "inventory-grid");
+            inventoryGrid = Element(panel, "inventory-grid");
             for (var i = 0; i < Mathf.Max(1, inventorySlots); i++)
             {
-                var slot = Element(grid, "inventory-slot");
+                var slot = Element(inventoryGrid, "inventory-slot");
                 slot.tooltip = $"Empty slot {i + 1}";
                 slot.Add(new Label((i + 1).ToString("00")));
             }
@@ -132,6 +175,23 @@ namespace GetMentality
             inventoryButton = Button(root, "INVENTORY  [I]  +", ToggleInventory);
             inventoryButton.AddToClassList("inventory-toggle");
             closeButton = inventoryButton;
+
+            // Full-screen letter that slides down from above after the envelope is clicked.
+            letterView = Element(root, "letter-view");
+            letterPaper = new Image { image = Resources.Load<Texture2D>("LetterNote"), scaleMode = ScaleMode.ScaleToFit };
+            letterPaper.AddToClassList("letter-paper");
+            letterView.Add(letterPaper);
+            // The ID card is part of the letter picture, so an invisible box sits on top of it.
+            cardSpot = Element(letterPaper, "letter");
+            cardSpot.RegisterCallback<ClickEvent>(_ => ClickCard());
+            letterPaper.RegisterCallback<GeometryChangedEvent>(_ => PlaceCard());
+            letterHint = new Label("[SPACE]");
+            letterHint.AddToClassList("dialogue-hint");
+            letterView.Add(letterHint);
+            letterView.style.display = DisplayStyle.None;
+            // Keep the inventory above the letter so the card can be seen in it.
+            overlay.BringToFront();
+            inventoryButton.BringToFront();
 
             // Added last so the dialogue box is drawn above everything else.
             dialogueBox = Element(root, "dialogue-box");
@@ -146,12 +206,8 @@ namespace GetMentality
         private void Update()
         {
             var keyboard = Keyboard.current;
-            if (keyboard == null) return;
-            if (IsDialogueOpen)
-            {
-                UpdateDialogue(keyboard.spaceKey.wasPressedThisFrame);
-                return;
-            }
+            if (keyboard == null || endingView != null) return;
+            // The inventory can be opened at any time except during the ending video.
             if (keyboard.escapeKey.wasPressedThisFrame && IsInventoryOpen)
             {
                 SetInventoryOpen(false);
@@ -162,14 +218,24 @@ namespace GetMentality
                 ToggleInventory();
                 return;
             }
+            if (IsDialogueOpen)
+            {
+                UpdateDialogue(keyboard.spaceKey.wasPressedThisFrame);
+                return;
+            }
             if (IsInventoryOpen) return;
+            if (IsLetterOpen)
+            {
+                UpdateLetter(keyboard.spaceKey.wasPressedThisFrame);
+                return;
+            }
             if (keyboard.leftArrowKey.wasPressedThisFrame) Navigate(-1);
             else if (keyboard.rightArrowKey.wasPressedThisFrame) Navigate(1);
         }
 
         private void UpdateDialogue(bool spacePressed)
         {
-            var line = dialogueLines[dialogueIndex];
+            var line = lines[dialogueIndex];
             if (typedCharacters < line.Length)
             {
                 // Typewriter effect; the first Space finishes the current line at once.
@@ -190,23 +256,46 @@ namespace GetMentality
             dialogueHint.visible = false;
             dialogueBox.style.display = IsDialogueOpen ? DisplayStyle.Flex : DisplayStyle.None;
             RefreshLetter();
+            if (lines == afterLetterLines && !IsDialogueOpen) PlayEndingVideo();
+        }
+
+        private void PlayEndingVideo()
+        {
+            // Full-screen video on top of everything; it stops on its last frame.
+            endingView = Element(root, "ending-view");
+            var picture = new Image { scaleMode = ScaleMode.ScaleToFit };
+            picture.style.flexGrow = 1;
+            endingView.Add(picture);
+            endingPlayer = gameObject.AddComponent<VideoPlayer>();
+            endingPlayer.playOnAwake = false;
+            endingPlayer.isLooping = false;
+            endingPlayer.source = VideoSource.Url;
+            endingPlayer.url = Application.streamingAssetsPath.Replace('\\', '/') + "/" + endingVideo;
+            endingPlayer.renderMode = VideoRenderMode.RenderTexture;
+            endingPlayer.audioOutputMode = VideoAudioOutputMode.Direct;
+            endingPlayer.errorReceived += (source, message) => Debug.LogError($"Ending video failed ({source.url}): {message}", this);
+            var startAt = Time.unscaledTime + endingDelaySeconds;
+            endingPlayer.prepareCompleted += source =>
+            {
+                endingTexture = new RenderTexture(Math.Max(1, (int)source.width), Math.Max(1, (int)source.height), 0, RenderTextureFormat.ARGB32);
+                source.targetTexture = endingTexture;
+                // Stay on the black screen until the delay has passed.
+                var wait = Mathf.Max(0, startAt - Time.unscaledTime);
+                endingView.schedule.Execute(() =>
+                {
+                    picture.image = endingTexture;
+                    source.Play();
+                }).StartingIn((long)(wait * 1000));
+            };
+            endingPlayer.Prepare();
         }
 
         private void RefreshLetter()
         {
-            // Sparkles in the first room after the dialogue, until it is clicked.
+            // Clickable in the first room after the dialogue, until it is clicked.
             var show = !IsDialogueOpen && !IsLetterClicked && CurrentRoomIndex == 0;
             letter.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
-            if (show)
-            {
-                PlaceLetter();
-                sparkle.Resume();
-            }
-            else
-            {
-                sparkle.Pause();
-                letter.RemoveFromClassList("letter-glow");
-            }
+            if (show) PlaceLetter();
         }
 
         private void PlaceLetter()
@@ -229,7 +318,85 @@ namespace GetMentality
             IsLetterClicked = true;
             RefreshLetter();
             Debug.Log("Letter clicked.", this);
+            OpenLetter();
             LetterClicked?.Invoke();
+        }
+
+        private void OpenLetter()
+        {
+            letterReveal = 0;
+            MoveLetter();
+            letterHint.visible = false;
+            letterView.style.display = DisplayStyle.Flex;
+        }
+
+        private void UpdateLetter(bool spacePressed)
+        {
+            if (letterReveal < 1)
+            {
+                // Slides down to the centre; Space cannot skip it.
+                letterReveal = Mathf.Min(1, letterReveal + Time.deltaTime / letterRevealSeconds);
+                MoveLetter();
+                if (letterReveal < 1) return;
+                // Fully shown: read the letter, then the card can be clicked.
+                lines = letterLines;
+                ShowDialogueLine(0);
+                return;
+            }
+            // Space closes the letter only after the card has been taken.
+            letterHint.visible = cardTaken;
+            if (!cardTaken || !spacePressed) return;
+            letterReveal = -1;
+            letterView.style.display = DisplayStyle.None;
+            lines = afterLetterLines;
+            ShowDialogueLine(0);
+        }
+
+        private void PlaceCard()
+        {
+            // The letter is scaled to fit, so find where it is actually drawn.
+            var size = letterPaper.contentRect.size;
+            var image = letterPaper.image;
+            if (image == null || !(size.x > 0 && size.y > 0)) return;
+            var picture = new Vector2(image.width, image.height);
+            picture *= Mathf.Min(size.x / picture.x, size.y / picture.y);
+            var offset = (size - picture) / 2;
+            cardSpot.style.left = offset.x + cardArea.x * picture.x;
+            cardSpot.style.top = offset.y + cardArea.y * picture.y;
+            cardSpot.style.width = cardArea.width * picture.x;
+            cardSpot.style.height = cardArea.height * picture.y;
+        }
+
+        private void ClickCard()
+        {
+            // Only after the letter has been read, and only once.
+            if (cardTaken || letterReveal < 1 || IsDialogueOpen || IsInventoryOpen) return;
+            cardTaken = true;
+            letterPaper.image = Resources.Load<Texture2D>("afterget");
+            cardSpot.style.display = DisplayStyle.None;
+            var slot = inventoryGrid[0];
+            slot.tooltip = "사원증";
+            var card = new Image { image = Resources.Load<Texture2D>("card"), scaleMode = ScaleMode.ScaleToFit, pickingMode = PickingMode.Ignore };
+            card.AddToClassList("inventory-item");
+            slot.Add(card);
+            slot.RegisterCallback<ClickEvent>(_ => InspectCard());
+            lines = cardLines;
+            ShowDialogueLine(0);
+        }
+
+        private void InspectCard()
+        {
+            // Not while another line is being shown, so the story order is kept.
+            if (IsDialogueOpen) return;
+            lines = inspectCardLines;
+            ShowDialogueLine(0);
+        }
+
+        private void MoveLetter()
+        {
+            // Starts just above the screen and eases to a stop at the centre.
+            var eased = 1 - Mathf.Pow(1 - letterReveal, 3);
+            letterPaper.style.translate = new Translate(0, Length.Percent(-110 * (1 - eased)));
         }
 
         public void ToggleInventory() => SetInventoryOpen(!IsInventoryOpen);
@@ -301,7 +468,15 @@ namespace GetMentality
             overlay = null;
             dialogueBox = null;
             letter = null;
-            sparkle = null;
+            letterView = null;
+            letterPaper = null;
+            letterHint = null;
+            letterReveal = -1;
+            cardSpot = null;
+            inventoryGrid = null;
+            endingView = null;
+            if (endingPlayer != null) Destroy(endingPlayer);
+            if (endingTexture != null) Destroy(endingTexture);
             if (document != null)
             {
                 document.enabled = false;
