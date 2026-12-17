@@ -260,9 +260,27 @@ namespace GetMentality
             if (guideOverlay != null) return;
             var guide = Panel("건물 설계도");
             guideOverlay = guide.parent;
-            guide.Add(new Label("3F     연구실\n\n2F     자료실\n\n1F     안내 데스크\n\nB1     발전기실"));
-            Control(guide, "서랍 메모 해독법", Hint);
+            AddFloor(1, "로비");
+            AddFloor(3, "직원 휴무실");
+            AddFloor(7, "경영, 인사팀");
+            AddFloor(21, "관리층");
+            AddFloor(31, "기계실");
+            AddFloor(35, "편집, 취재부");
+            AddFloor(42, "임원실");
+            AddFloor(48, "국장실");
+            AddFloor(49, "옥상");
             Control(guide, "접기   [ESC]", CloseGuide);
+
+            void AddFloor(int floor, string destination)
+            {
+                var row = new VisualElement();
+                row.AddToClassList("guide-floor");
+                var number = new Label($"{floor}층");
+                number.AddToClassList("floor-number");
+                row.Add(number);
+                row.Add(new Label(destination));
+                guide.Add(row);
+            }
         }
 
         private void CloseGuide()

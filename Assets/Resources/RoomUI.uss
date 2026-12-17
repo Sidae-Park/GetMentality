@@ -35,6 +35,9 @@ Button:disabled { opacity: 0.2; }
 .lobby-panel Label { font-size: 19px; white-space: normal; -unity-text-align: middle-center; margin-bottom: 16px; }
 .lobby-panel > Button { font-size: 17px; color: rgb(247, 227, 193); background-color: rgb(49, 53, 63); height: 44px; margin-top: 8px; }
 .lobby-panel > Button:hover { background-color: rgb(86, 82, 71); }
+.lobby-panel .guide-floor { flex-direction: row; }
+.lobby-panel .guide-floor Label { margin-bottom: 6px; -unity-text-align: middle-left; }
+.lobby-panel .guide-floor .floor-number { width: 72px; -unity-text-align: middle-right; margin-right: 24px; color: rgb(194, 176, 146); }
 .desk-screen { position: absolute; left: 36.9%; top: 2.4%; width: 26.2%; height: 23.2%; background-color: rgb(17, 38, 53); color: rgb(181, 213, 217); -unity-text-align: middle-center; letter-spacing: 2px; }
 .lobby-panel.laptop { width: 72%; max-width: 930px; height: 70%; justify-content: center; align-items: center; border-width: 14px; border-radius: 15px; border-color: rgb(11, 12, 16); background-color: rgb(16, 39, 56); }
 .laptop.denied { background-color: rgb(116, 23, 32); }
