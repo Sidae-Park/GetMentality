@@ -95,6 +95,7 @@ namespace GetMentality
         private Label letterHint;
         private float letterReveal = -1;
         private VisualElement cardSpot, inventoryGrid;
+        private Button useCardButton;
         private bool cardTaken;
         private VisualElement endingView;
         private VideoPlayer endingPlayer;
@@ -172,6 +173,14 @@ namespace GetMentality
                 slot.tooltip = $"Empty slot {i + 1}";
                 slot.Add(new Label((i + 1).ToString("00")));
             }
+            useCardButton = Button(panel, "카드키 사용하기", () =>
+            {
+                if (!cardTaken || IsDialogueOpen || lobby?.CanUseCard != true) return;
+                SetInventoryOpen(false);
+                lobby.UseCard();
+            });
+            useCardButton.AddToClassList("use-card");
+            useCardButton.style.display = DisplayStyle.None;
             // The same always-visible control opens and closes the bottom-left tray.
             inventoryButton = Button(root, "INVENTORY  [I]  +", ToggleInventory);
             inventoryButton.AddToClassList("inventory-toggle");
@@ -214,7 +223,7 @@ namespace GetMentality
                 SetInventoryOpen(false);
                 return;
             }
-            if (keyboard.iKey.wasPressedThisFrame)
+            if (keyboard.iKey.wasPressedThisFrame && (IsInventoryOpen || lobby?.EnteringPassword != true))
             {
                 ToggleInventory();
                 return;
@@ -445,6 +454,11 @@ namespace GetMentality
         {
             // Not while another line is being shown, so the story order is kept.
             if (IsDialogueOpen) return;
+            if (lobby?.CanUseCard == true)
+            {
+                useCardButton.style.display = DisplayStyle.Flex;
+                return;
+            }
             lines = inspectCardLines;
             ShowDialogueLine(0);
         }
@@ -463,6 +477,7 @@ namespace GetMentality
             if (overlay == null) return;
             var changed = IsInventoryOpen != open;
             IsInventoryOpen = open;
+            useCardButton.style.display = DisplayStyle.None;
             RefreshLobbyCursor();
             overlay.style.display = open ? DisplayStyle.Flex : DisplayStyle.None;
             RefreshNavigation();

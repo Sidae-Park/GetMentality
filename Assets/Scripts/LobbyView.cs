@@ -7,9 +7,14 @@ namespace GetMentality
 {
     internal sealed class LobbyView : VisualElement
     {
-        private enum View { Lobby, Desk, Basement, Lock, OpenDrawer, Computer, Manual, Choice }
+        private enum View
+        {
+            Lobby, Desk, Basement, Lock, OpenDrawer, Computer, Manual, Choice,
+            Stairs, Generator, Reader, Boarding, Elevator
+        }
         private const string Code = "3724";
         private const string NewspaperYear = "201234";
+        private const string LaptopPassword = "15101314";
         private const string GeneratorCode = "0426";
         private readonly VisualElement slot;
         private readonly Func<bool> canAct;
@@ -18,7 +23,10 @@ namespace GetMentality
         private readonly VisualElement targets = new VisualElement();
         private View current;
         private bool visitedDesk, inspectedComputer, loggedIn, typing;
-        private bool checkedDoor, guideAppeared, hasGuide, drawerOpen, hasKey, unlocked;
+        private bool visitedBasement, inspectedStairs, returnedFromBasement, inspectedDrawer, triedFade;
+        private bool hasGuide, drawerOpen, hasKey, unlocked, powered, cardAccepted;
+        internal bool CanUseCard => current == View.Reader && !cardAccepted && guideOverlay == null;
+        internal bool EnteringPassword => typing && guideOverlay == null;
         private readonly Action<Action> addGuide;
         private VisualElement guideOverlay;
         private View? afterDialogue;
@@ -91,10 +99,17 @@ namespace GetMentality
             Clear();
             Add(scene);
             targets.Clear();
-            scene.image = Resources.Load<Texture2D>(view == View.Lobby || view == View.Choice ? "Lobby" :
-                view == View.Basement ? "Basement" :
-                view == View.Lock ? "DrawerClosed" :
-                view == View.OpenDrawer ? "DrawerOpen" : "FrontDesk");
+            scene.image = Resources.Load<Texture2D>(view switch
+            {
+                View.Lobby or View.Choice => "Lobby",
+                View.Basement or View.Stairs or View.Generator => "Basement",
+                View.Lock => "DrawerClosed",
+                View.OpenDrawer => "DrawerOpen",
+                View.Reader => "CardReader",
+                View.Boarding or View.Elevator => "ElevatorOpen",
+                _ => "FrontDesk"
+            });
+            scene.uv = view == View.Elevator ? new Rect(.12f, .12f, .76f, .76f) : new Rect(0, 0, 1, 1);
             Fit();
             switch (view)
             {
@@ -103,15 +118,21 @@ namespace GetMentality
                     Spot("상자", 16, 61, 9, 18, Newspaper);
                     Spot("상자", 43, 58, 7, 19, Newspaper);
                     Spot("창문", 45, 0, 37, 41, () => Say("지겹게도 비가 내린다."));
-                    Spot("엘리베이터", 28, 24, 11.5f, 53, () => Say("작동을 멈춘 듯 하다.", "다시 작동시킬 방법이 없을까?"));
-                    Spot("카드 리더기", 39.5f, 40, 3, 18, () => Say("카드키를 찍어야 하는 모양이다.", "보안은 철저하네.", "외부인의 소행이 아니란건 이미 충분히 알고 있어."));
+                    if (powered)
+                    {
+                        var light = new Label("1") { pickingMode = PickingMode.Ignore };
+                        light.AddToClassList("lift-light");
+                        targets.Add(light);
+                    }
+                    Spot("엘리베이터", 28, 24, 11.5f, 53, () => Elevator(false));
+                    Spot("카드 리더기", 39.5f, 40, 3, 18, () => Elevator(true));
                     Spot("안내 데스크", 52, 41, 30, 38, VisitDesk);
                     Spot("지하 계단", 88, 29, 11, 48, () =>
                     {
                         afterDialogue = View.Choice;
                         Say("문이 열려있다. 의도가 투명하네.");
                     });
-                    if (guideAppeared && !hasGuide) Spot("건물 설계도", 55, 51, 7, 6, TakeGuide, "설계도");
+                    if (returnedFromBasement && !hasGuide) Spot("건물 설계도", 55, 51, 7, 6, TakeGuide, "설계도");
                     break;
                 case View.Choice:
                     var choice = Panel("B1   /   지하 계단");
@@ -120,12 +141,38 @@ namespace GetMentality
                     break;
                 case View.Basement:
                     Spot("비상발전기실 문", 80, 24, 12, 28, Door);
-                    Spot("발전기 제어반", 62, 28, 17, 15, Door);
+                    Spot("발전기 제어반", 62, 28, 17, 15, InspectGenerator);
                     Spot("잠금 장치", 48, 27, 4, 10, Door);
+                    Spot("계단", 20, 78, 55, 22, Stairs);
+                    if (!visitedBasement)
+                    {
+                        visitedBasement = true;
+                        Say("먼지가 가득하네. 쥐는 질색이야.");
+                    }
+                    break;
+                case View.Stairs:
+                    var stairs = Panel("B1   /   계단");
+                    Control(stairs, "로비로 돌아갈까?", ReturnToLobby);
+                    Control(stairs, "지하실에 머문다", () => Show(View.Basement));
+                    break;
+                case View.Generator:
+                    DrawGenerator();
+                    break;
+                case View.Reader:
+                    DrawReader();
+                    break;
+                case View.Boarding:
+                    var boarding = Panel("1F   /   엘리베이터");
+                    boarding.parent.AddToClassList("boarding");
+                    Control(boarding, "엘리베이터에 탑승한다", () => Show(View.Elevator));
+                    Control(boarding, "로비에 머문다", () => Show(View.Lobby));
+                    break;
+                case View.Elevator:
+                    Spot("CCTV", 74, 3, 15, 23, () => Say("모든 곳에 눈이 달린 상대라...", "해볼만 해."));
                     break;
                 case View.Desk:
                     Spot("노트북", 34, 0, 32, 41, InspectLaptop);
-                    if (unlocked)
+                    if (returnedFromBasement)
                     {
                         var screen = new Label(loggedIn ? "비상대책요령.txt" : "SIGN IN");
                         screen.pickingMode = PickingMode.Ignore;
@@ -133,8 +180,7 @@ namespace GetMentality
                         targets.Add(screen);
                     }
                     Spot("서랍", 43, 63, 41, 34, Drawer);
-                    Spot("힌트", 77, 26, 10, 8, Hint);
-                    if (guideAppeared && !hasGuide) Spot("건물 설계도", 15, 17, 15, 20, TakeGuide, "건물 설계도");
+                    if (returnedFromBasement && !hasGuide) Spot("건물 설계도", 15, 17, 15, 20, TakeGuide, "건물 설계도");
                     break;
                 case View.Computer:
                     Computer();
@@ -151,7 +197,7 @@ namespace GetMentality
                     break;
             }
             if (view != View.Lobby)
-                Control(this, view == View.Basement ? "1F   [ESC]" : "돌아가기   [ESC]", Back)
+                Control(this, view == View.Basement ? "계단   [ESC]" : "돌아가기   [ESC]", Back)
                     .AddToClassList("lobby-back");
         }
 
@@ -171,19 +217,17 @@ namespace GetMentality
 
         private void Newspaper() => Say("상자 안에 낡은 신문이 있다.", NewspaperYear + "년 x월 xx일 자살소동에 대한 기사", "이런일로 신문에 날 줄은 몰랐는데.");
 
-        private void Hint() => Say("빈 동그라미가 숫자 0이라면…");
-
         private void VisitDesk()
         {
             Show(View.Desk);
             if (visitedDesk) return;
             visitedDesk = true;
-            Say("여기서 일하던 수잔씨와 좋은 추억을 쌓곤 했지.", "말 한번 섞어본 적 없지만.");
+            Say("여기서 일하던 수잔씨와 좋은 추억을 쌓곤 했지.", "말 한번 섞어본적 없지만.");
         }
 
         private void InspectLaptop()
         {
-            if (unlocked) Show(View.Computer);
+            if (returnedFromBasement) Show(View.Computer);
             else Say("노트북이 꺼져 있다.");
         }
 
@@ -202,9 +246,9 @@ namespace GetMentality
                     login.text = digits + "│";
                 });
                 login.AddToClassList("login-field");
-                monitor.Add(new Label("숫자 6자리    /    ENTER"));
+                monitor.Add(new Label("ENTER   /   확인"));
             }
-            Control(monitor, "신문에 실린 그해", () => Say("일종의 암호인가? 암호 선택은 오묘하네."))
+            Control(monitor, "FADE", () => Say("일종의 암호인가? 암호 선택은 오묘하네."))
                 .AddToClassList("monitor-note");
             if (inspectedComputer) return;
             inspectedComputer = true;
@@ -216,33 +260,117 @@ namespace GetMentality
             monitor.RemoveFromClassList("denied");
             if (key == '✓')
             {
-                if (digits == NewspaperYear)
+                if (digits == LaptopPassword)
                 {
                     loggedIn = true;
                     Show(View.Computer);
                     return;
                 }
                 monitor.AddToClassList("denied");
+                if (digits == "FADE" && !triedFade)
+                {
+                    triedFade = true;
+                    Say("메모지는 떼어도 상관없겠네.");
+                }
                 digits = "";
                 login.text = "암호 오류   /   다시 입력";
                 return;
             }
             if (key == '←') digits = digits.Substring(0, Math.Max(0, digits.Length - 1));
-            else if (digits.Length < NewspaperYear.Length) digits += key;
+            else if (digits.Length < LaptopPassword.Length) digits += key;
             login.text = digits + "│";
         }
 
         private void Door()
         {
-            checkedDoor = true;
             if (!hasKey)
             {
-                Say("비상발전기실 문이 잠겨 있다.", "열쇠라면 1층 안내 데스크에 있을지도 몰라.");
+                Say("잠겨있다. 아날로그 자물쇠도 질색이야.");
                 return;
             }
             if (unlocked) { Say("잠금이 풀려 있다."); return; }
             unlocked = true;
             Say("열쇠가 돌아갔다. 비상발전기실 문이 열렸다.");
+        }
+
+        private void Stairs()
+        {
+            if (inspectedStairs) { Show(View.Stairs); return; }
+            inspectedStairs = true;
+            afterDialogue = View.Stairs;
+            Say("계단 몇개 내려간다고 지하인가?");
+        }
+
+        private void ReturnToLobby()
+        {
+            var firstReturn = !returnedFromBasement;
+            returnedFromBasement = true;
+            Show(View.Lobby);
+            if (firstReturn) Say(".....!", "안내데스크의 컴퓨터가 켜져있다.");
+        }
+
+        private void InspectGenerator()
+        {
+            if (powered) { Say("비상발전기가 가동 중이다."); return; }
+            if (unlocked) afterDialogue = View.Generator;
+            Say("엘리베이터의 심장이 여깄군.");
+        }
+
+        private void DrawGenerator()
+        {
+            var panel = Panel("B1   /   비상발전기");
+            digits = "";
+            display = new Label("— — — —");
+            panel.Add(display);
+            var keys = new VisualElement();
+            keys.AddToClassList("generator-keys");
+            panel.Add(keys);
+            foreach (var key in "123456789*0←")
+                Control(keys, key.ToString(), () => Press(key));
+            Control(panel, "가동   [ENTER]", () => Press('✓'));
+        }
+
+        private void Elevator(bool reader)
+        {
+            if (!powered)
+            {
+                if (reader) Say("카드키를 찍어야 하는 모양이다.", "보안은 철저하네.", "외부인의 소행이 아니란건 이미 충분히 알고 있어.");
+                else Say("작동을 멈춘 듯 하다.", "다시 작동시킬 방법이 없을까?");
+                return;
+            }
+            if (cardAccepted) { Show(View.Boarding); return; }
+            Show(View.Reader);
+            Say("카드키를 사용할 수 있겠군.");
+        }
+
+        internal void UseCard()
+        {
+            if (!CanUseCard) return;
+            cardAccepted = true;
+            Show(View.Reader);
+        }
+
+        private void DrawReader()
+        {
+            var status = new VisualElement();
+            status.AddToClassList("reader-status");
+            status.EnableInClassList("accepted", cardAccepted);
+            targets.Add(status);
+            var shackle = new VisualElement();
+            shackle.AddToClassList("shackle");
+            status.Add(shackle);
+            var body = new VisualElement();
+            body.AddToClassList("lock-body");
+            status.Add(body);
+            status.Add(new Label(cardAccepted ? "OPEN" : "LOCKED"));
+            if (cardAccepted)
+                Control(targets, "문 열기", () => Show(View.Boarding)).AddToClassList("reader-action");
+            else
+            {
+                var hint = new Label("[I]  인벤토리에서 카드키 선택");
+                hint.AddToClassList("reader-action");
+                targets.Add(hint);
+            }
         }
 
         private void TakeGuide()
@@ -292,7 +420,14 @@ namespace GetMentality
         private void Drawer()
         {
             if (hasKey) Say("서랍은 비어 있다.");
-            else Show(drawerOpen ? View.OpenDrawer : View.Lock);
+            else if (drawerOpen) Show(View.OpenDrawer);
+            else
+            {
+                Show(View.Lock);
+                if (inspectedDrawer) return;
+                inspectedDrawer = true;
+                Say("얼마나 귀한게 있나 두고보자.");
+            }
         }
 
         private void DrawKeypad()
@@ -301,7 +436,6 @@ namespace GetMentality
             display = new Label("— — — —") { pickingMode = PickingMode.Ignore };
             display.AddToClassList("drawer-display");
             targets.Add(display);
-            Spot("서랍 메모", 4, 20, 30, 27, Hint);
             // Key centers on the 1671 x 941 closed drawer, relative to the fitted image.
             const string layout = "123456789*0#";
             for (var i = 0; i < layout.Length; i++)
@@ -334,7 +468,15 @@ namespace GetMentality
             display.RemoveFromClassList("denied");
             if (key == '✓' || key == '#')
             {
-                if (digits == Code)
+                if (current == View.Generator && digits == GeneratorCode)
+                {
+                    powered = true;
+                    Show(View.Basement);
+                    AudioSource.PlayClipAtPoint(Resources.Load<AudioClip>("LiftDing"), Vector3.zero);
+                    Say("로비로 돌아가자.");
+                    return;
+                }
+                if (current == View.Lock && digits == Code)
                 {
                     drawerOpen = true;
                     Show(View.OpenDrawer);
@@ -354,15 +496,15 @@ namespace GetMentality
 
         private void Back()
         {
-            var returned = current == View.Basement && checkedDoor && !guideAppeared;
-            if (returned) guideAppeared = true;
+            if (current == View.Basement) { Stairs(); return; }
             Show(current switch
             {
+                View.Stairs or View.Generator => View.Basement,
+                View.Elevator => View.Boarding,
                 View.Manual => View.Computer,
                 View.Lock or View.OpenDrawer or View.Computer => View.Desk,
                 _ => View.Lobby
             });
-            if (returned) Say("데스크 위에 종이가 놓여 있다. 방금 전까진 없었는데…");
         }
 
         internal void HandleInput(Keyboard keyboard)
@@ -373,9 +515,12 @@ namespace GetMentality
                 return;
             }
             if (keyboard.escapeKey.wasPressedThisFrame && current != View.Lobby) Back();
-            else if (current == View.Lock || typing)
+            else if (current == View.Lock || current == View.Generator || typing)
             {
                 Action<char> input = typing ? LoginKey : Press;
+                if (typing)
+                    for (var i = 0; i < 26; i++)
+                        if (keyboard[Key.A + i].wasPressedThisFrame) input((char)('A' + i));
                 for (var i = 0; i < 10; i++)
                     if (keyboard[i == 0 ? Key.Digit0 : Key.Digit1 + (i - 1)].wasPressedThisFrame ||
                         keyboard[Key.Numpad0 + i].wasPressedThisFrame)

@@ -49,3 +49,19 @@ Button:disabled { opacity: 0.2; }
 
 .drawer-display { position: absolute; left: 75%; top: 10%; width: 18%; height: 9%; color: rgb(173, 212, 228); font-size: 22px; letter-spacing: 3px; -unity-text-align: middle-center; }
 .drawer-display.denied { color: rgb(255, 112, 96); letter-spacing: 0; }
+.generator-keys { flex-direction: row; flex-wrap: wrap; }
+.generator-keys Button { width: 31%; margin: 1%; height: 44px; background-color: rgb(44, 53, 61); color: rgb(213, 232, 242); font-size: 20px; }
+.generator-keys Button:hover { background-color: rgb(78, 91, 100); }
+.lobby-panel Label.denied { color: rgb(255, 112, 96); }
+.lift-light { position: absolute; left: 32%; top: 18%; width: 4.4%; height: 5%; background-color: rgb(14, 38, 43); color: rgb(120, 255, 225); font-size: 22px; -unity-text-align: middle-center; }
+.reader-status { position: absolute; left: 41%; top: 14%; width: 18%; height: 37%; align-items: center; justify-content: center; }
+.reader-status .shackle { width: 26%; height: 22%; border-width: 6px; border-bottom-width: 0; border-top-left-radius: 40px; border-top-right-radius: 40px; border-color: rgb(244, 175, 94); }
+.reader-status .lock-body { width: 40%; height: 26%; border-radius: 6px; background-color: rgb(244, 175, 94); }
+.reader-status Label { color: rgb(244, 175, 94); font-size: 18px; letter-spacing: 3px; margin-top: 14px; }
+.reader-status.accepted .shackle { left: 20%; border-color: rgb(105, 248, 198); }
+.reader-status.accepted .lock-body { background-color: rgb(105, 248, 198); }
+.reader-status.accepted Label { color: rgb(105, 248, 198); }
+.reader-action { position: absolute; bottom: 6%; left: 35%; width: 30%; height: 8%; -unity-text-align: middle-center; color: rgb(240, 226, 201); background-color: rgba(13, 20, 29, 0.96); font-size: 17px; }
+.boarding { padding-top: 28%; background-color: rgba(0, 0, 0, 0.18); }
+.inventory-panel .use-card { align-self: center; margin: 10px; padding: 10px 30px; background-color: rgb(26, 49, 55); color: rgb(223, 245, 233); font-size: 18px; }
+.inventory-panel .use-card:hover, Button.reader-action:hover { background-color: rgb(55, 89, 90); }
