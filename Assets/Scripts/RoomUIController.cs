@@ -99,6 +99,7 @@ namespace GetMentality
         private VisualElement endingView;
         private VideoPlayer endingPlayer;
         private RenderTexture endingTexture;
+        private LobbyView lobby;
 
         private void OnEnable()
         {
@@ -165,7 +166,7 @@ namespace GetMentality
             });
             var panel = Element(overlay, "inventory-panel");
             inventoryGrid = Element(panel, "inventory-grid");
-            for (var i = 0; i < Mathf.Max(1, inventorySlots); i++)
+            for (var i = 0; i < Mathf.Max(3, inventorySlots); i++)
             {
                 var slot = Element(inventoryGrid, "inventory-slot");
                 slot.tooltip = $"Empty slot {i + 1}";
@@ -224,6 +225,11 @@ namespace GetMentality
                 return;
             }
             if (IsInventoryOpen) return;
+            if (lobby != null)
+            {
+                lobby.HandleInput(keyboard);
+                return;
+            }
             if (IsLetterOpen)
             {
                 UpdateLetter(keyboard.spaceKey.wasPressedThisFrame);
@@ -257,11 +263,18 @@ namespace GetMentality
             dialogueBox.style.display = IsDialogueOpen ? DisplayStyle.Flex : DisplayStyle.None;
             RefreshLetter();
             if (lines == afterLetterLines && !IsDialogueOpen) PlayEndingVideo();
+            else if (!IsDialogueOpen) lobby?.DialogueFinished();
+            RefreshLobbyCursor();
+        }
+
+        private void RefreshLobbyCursor()
+        {
+            lobby?.EnableInClassList("lobby-interactive", !IsDialogueOpen && !IsInventoryOpen);
         }
 
         private void PlayEndingVideo()
         {
-            // Full-screen video on top of everything; it stops on its last frame.
+            SetInventoryOpen(false);
             endingView = Element(root, "ending-view");
             var picture = new Image { scaleMode = ScaleMode.ScaleToFit };
             picture.style.flexGrow = 1;
@@ -273,7 +286,16 @@ namespace GetMentality
             endingPlayer.url = Application.streamingAssetsPath.Replace('\\', '/') + "/" + endingVideo;
             endingPlayer.renderMode = VideoRenderMode.RenderTexture;
             endingPlayer.audioOutputMode = VideoAudioOutputMode.Direct;
-            endingPlayer.errorReceived += (source, message) => Debug.LogError($"Ending video failed ({source.url}): {message}", this);
+            endingPlayer.loopPointReached += EnterLobby;
+            endingPlayer.errorReceived += (source, message) =>
+            {
+                Debug.LogWarning($"Intro video failed ({source.url}): {message}", this);
+                EnterLobby(source);
+            };
+            endingView.schedule.Execute(() =>
+            {
+                if (endingPlayer != null && !endingPlayer.isPrepared) EnterLobby(endingPlayer);
+            }).StartingIn(30000);
             var startAt = Time.unscaledTime + endingDelaySeconds;
             endingPlayer.prepareCompleted += source =>
             {
@@ -283,11 +305,46 @@ namespace GetMentality
                 var wait = Mathf.Max(0, startAt - Time.unscaledTime);
                 endingView.schedule.Execute(() =>
                 {
+                    if (endingView == null || source != endingPlayer) return;
                     picture.image = endingTexture;
                     source.Play();
                 }).StartingIn((long)(wait * 1000));
             };
             endingPlayer.Prepare();
+        }
+
+        private void EnterLobby(VideoPlayer source)
+        {
+            if (endingView == null || source != endingPlayer) return;
+            endingView.RemoveFromHierarchy();
+            endingView = null;
+            source.loopPointReached -= EnterLobby;
+            source.targetTexture = null;
+            Destroy(source);
+            endingPlayer = null;
+            if (endingTexture != null) Destroy(endingTexture);
+            endingTexture = null;
+            room.style.display = DisplayStyle.None;
+            root.EnableInClassList("image-room", true);
+            lobby = new LobbyView(inventoryGrid[1], AddGuide, () => !IsDialogueOpen && !IsInventoryOpen,
+                dialogue => { lines = dialogue; ShowDialogueLine(0); });
+            root.Insert(root.IndexOf(overlay), lobby);
+            RefreshLobbyCursor();
+            RefreshNavigation();
+        }
+
+        private void AddGuide(Action inspect)
+        {
+            var slot = inventoryGrid[2];
+            slot.tooltip = "건물 설계도";
+            var item = Button(slot, "건물 설계도\n[펼쳐보기]", () =>
+            {
+                if (IsDialogueOpen) return;
+                SetInventoryOpen(false);
+                inspect();
+            });
+            item.AddToClassList("guide-paper");
+            item.AddToClassList("inventory-item");
         }
 
         private void RefreshLetter()
@@ -406,6 +463,7 @@ namespace GetMentality
             if (overlay == null) return;
             var changed = IsInventoryOpen != open;
             IsInventoryOpen = open;
+            RefreshLobbyCursor();
             overlay.style.display = open ? DisplayStyle.Flex : DisplayStyle.None;
             RefreshNavigation();
             inventoryButton.text = open ? "INVENTORY  [I]  −" : "INVENTORY  [I]  +";
@@ -417,7 +475,7 @@ namespace GetMentality
 
         public void Navigate(int direction)
         {
-            if (IsInventoryOpen || rooms == null || rooms.Length == 0) return;
+            if (lobby != null || IsInventoryOpen || rooms == null || rooms.Length == 0) return;
             if (!rooms[CurrentRoomIndex].allowNavigation) return;
             var target = Mathf.Clamp(CurrentRoomIndex + Math.Sign(direction), 0, rooms.Length - 1);
             if (target == CurrentRoomIndex) return;
@@ -438,7 +496,7 @@ namespace GetMentality
 
         private void RefreshNavigation()
         {
-            var allowed = rooms[CurrentRoomIndex].allowNavigation;
+            var allowed = lobby == null && rooms[CurrentRoomIndex].allowNavigation;
             var display = allowed ? DisplayStyle.Flex : DisplayStyle.None;
             previous.style.display = display;
             next.style.display = display;
@@ -464,6 +522,9 @@ namespace GetMentality
         private void OnDisable()
         {
             IsInventoryOpen = false;
+            lobby = null;
+            cardTaken = false;
+            IsLetterClicked = false;
             root?.Clear();
             overlay = null;
             dialogueBox = null;
