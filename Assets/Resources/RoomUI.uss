@@ -24,6 +24,7 @@ Button:disabled { opacity: 0.2; }
 .letter-view { position: absolute; left: 0; right: 0; top: 0; bottom: 0; background-color: rgba(0, 0, 0, 0.75); }
 .letter-paper { position: absolute; left: 5%; right: 5%; top: 5%; bottom: 5%; }
 .ending-view { position: absolute; left: 0; right: 0; top: 0; bottom: 0; background-color: rgb(0, 0, 0); }
+.map-view { position: absolute; left: 0; right: 0; top: 0; bottom: 0; background-color: rgba(0, 0, 0, 0.9); }
 .inventory-item { position: absolute; left: 6px; right: 6px; top: 6px; bottom: 6px; }
 .letter, .lobby-interactive Button { cursor: url("InspectCursor.png") 10 2; }
 .lobby-spot { position: absolute; }
@@ -63,5 +64,7 @@ Button:disabled { opacity: 0.2; }
 .reader-status.accepted Label { color: rgb(105, 248, 198); }
 .reader-action { position: absolute; bottom: 6%; left: 35%; width: 30%; height: 8%; -unity-text-align: middle-center; color: rgb(240, 226, 201); background-color: rgba(13, 20, 29, 0.96); font-size: 17px; }
 .boarding { padding-top: 28%; background-color: rgba(0, 0, 0, 0.18); }
-.inventory-panel .use-card { align-self: center; margin: 10px; padding: 10px 30px; background-color: rgb(26, 49, 55); color: rgb(223, 245, 233); font-size: 18px; }
+.inventory-panel .use-card { align-self: flex-end; margin: 10px; padding: 10px 30px; background-color: rgb(26, 49, 55); color: rgb(223, 245, 233); font-size: 18px; }
 .inventory-panel .use-card:hover, Button.reader-action:hover { background-color: rgb(55, 89, 90); }
+.skip-button { position: absolute; right: 4%; bottom: 5%; padding: 10px 16px; font-size: 16px; background-color: rgba(21, 24, 31, 0.8); color: rgb(243, 222, 190); border-width: 1px; border-color: rgb(152, 125, 90); border-radius: 6px; }
+.generator-state { color: rgb(105, 248, 198); font-size: 18px; -unity-font-style: bold; -unity-text-align: lower-center; }

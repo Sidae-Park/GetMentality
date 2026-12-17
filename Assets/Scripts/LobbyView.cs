@@ -10,34 +10,33 @@ namespace GetMentality
         private enum View
         {
             Lobby, Desk, Basement, Lock, OpenDrawer, Computer, Manual, Choice,
-            Stairs, Generator, Reader, Boarding, Elevator
+            Stairs, DoorLock, Generator, Reader, Boarding, Elevator
         }
         private const string Code = "3724";
         private const string NewspaperYear = "201234";
         private const string LaptopPassword = "15101314";
-        private const string GeneratorCode = "0426";
-        private readonly VisualElement slot;
+        private readonly Func<VisualElement> nextSlot;
         private readonly Func<bool> canAct;
         private readonly Action<string[]> dialogue;
         private readonly Image scene = new Image { scaleMode = ScaleMode.ScaleToFit };
         private readonly VisualElement targets = new VisualElement();
         private View current;
         private bool visitedDesk, inspectedComputer, loggedIn, typing;
-        private bool visitedBasement, inspectedStairs, returnedFromBasement, inspectedDrawer, triedFade;
-        private bool hasGuide, drawerOpen, hasKey, unlocked, powered, cardAccepted;
-        internal bool CanUseCard => current == View.Reader && !cardAccepted && guideOverlay == null;
-        internal bool EnteringPassword => typing && guideOverlay == null;
-        private readonly Action<Action> addGuide;
-        private VisualElement guideOverlay;
+        private bool visitedBasement, returnedFromBasement, inspectedDrawer, triedFade;
+        private bool hasGuide, drawerOpen, hasKey, unlocked, powered, cardAccepted, leverOn;
+        private readonly bool[] breakers = new bool[3];
+        internal bool CanUseCard => current == View.Reader && !cardAccepted;
+        internal bool EnteringPassword => typing;
+        private readonly Action addGuide;
         private View? afterDialogue;
         private Button login;
         private VisualElement monitor;
         private Label display;
         private string digits;
 
-        internal LobbyView(VisualElement keySlot, Action<Action> addGuide, Func<bool> available, Action<string[]> say)
+        internal LobbyView(Func<VisualElement> nextSlot, Action addGuide, Func<bool> available, Action<string[]> say)
         {
-            slot = keySlot;
+            this.nextSlot = nextSlot;
             this.addGuide = addGuide;
             canAct = available;
             dialogue = say;
@@ -80,7 +79,7 @@ namespace GetMentality
             return button;
         }
 
-        private void Spot(string name, float x, float y, float w, float h, Action action, string text = "")
+        private Button Spot(string name, float x, float y, float w, float h, Action action, string text = "")
         {
             var button = Control(targets, text, action);
             button.name = name;
@@ -90,6 +89,7 @@ namespace GetMentality
             button.style.width = Length.Percent(w);
             button.style.height = Length.Percent(h);
             if (text != "") button.AddToClassList("guide-paper");
+            return button;
         }
 
         private void Show(View view)
@@ -101,12 +101,16 @@ namespace GetMentality
             targets.Clear();
             scene.image = Resources.Load<Texture2D>(view switch
             {
-                View.Lobby or View.Choice => "Lobby",
-                View.Basement or View.Stairs or View.Generator => "Basement",
+                View.Lobby or View.Choice => returnedFromBasement && !hasGuide ? "newlobby" : "Lobby",
+                View.Basement or View.Stairs => "Basement",
+                View.DoorLock => unlocked ? "dooropen" : "doorlock",
+                View.Generator => "bal",
+                View.Computer => loggedIn ? "newback" : "FrontDesk",
+                View.Manual => "newbacktxt",
                 View.Lock => "DrawerClosed",
                 View.OpenDrawer => "DrawerOpen",
                 View.Reader => "CardReader",
-                View.Boarding or View.Elevator => "ElevatorOpen",
+                View.Boarding or View.Elevator => "newel",
                 _ => "FrontDesk"
             });
             scene.uv = view == View.Elevator ? new Rect(.12f, .12f, .76f, .76f) : new Rect(0, 0, 1, 1);
@@ -132,7 +136,7 @@ namespace GetMentality
                         afterDialogue = View.Choice;
                         Say("문이 열려있다. 의도가 투명하네.");
                     });
-                    if (returnedFromBasement && !hasGuide) Spot("건물 설계도", 55, 51, 7, 6, TakeGuide, "설계도");
+                    if (returnedFromBasement && !hasGuide) Spot("안내도", 54, 83, 10, 11, TakeGuide);
                     break;
                 case View.Choice:
                     var choice = Panel("B1   /   지하 계단");
@@ -155,6 +159,10 @@ namespace GetMentality
                     Control(stairs, "로비로 돌아갈까?", ReturnToLobby);
                     Control(stairs, "지하실에 머문다", () => Show(View.Basement));
                     break;
+                case View.DoorLock:
+                    if (!unlocked) Spot("자물쇠", 24, 49, 10, 22, Unlock);
+                    else Spot("발전기실 문", 30, 2, 56, 95, () => Show(View.Generator));
+                    break;
                 case View.Generator:
                     DrawGenerator();
                     break;
@@ -168,7 +176,7 @@ namespace GetMentality
                     Control(boarding, "로비에 머문다", () => Show(View.Lobby));
                     break;
                 case View.Elevator:
-                    Spot("CCTV", 74, 3, 15, 23, () => Say("모든 곳에 눈이 달린 상대라...", "해볼만 해."));
+                    Spot("CCTV", 82, 5, 8, 12, () => Say("모든 곳에 눈이 달린 상대라...", "해볼만 해."));
                     break;
                 case View.Desk:
                     Spot("노트북", 34, 0, 32, 41, InspectLaptop);
@@ -180,14 +188,9 @@ namespace GetMentality
                         targets.Add(screen);
                     }
                     Spot("서랍", 43, 63, 41, 34, Drawer);
-                    if (returnedFromBasement && !hasGuide) Spot("건물 설계도", 15, 17, 15, 20, TakeGuide, "건물 설계도");
                     break;
                 case View.Computer:
                     Computer();
-                    break;
-                case View.Manual:
-                    var manual = Panel("비상대책요령.txt");
-                    manual.Add(new Label("비상발전기 가동 방법\n\n1. 안내 데스크 서랍에서 열쇠를 꺼낸다.\n\n2. 지하 1층 발전기실 문을 연다.\n\n3. 제어반에 암호를 입력하고 가동 버튼을 누른다.\n\n제어반 암호   " + GeneratorCode));
                     break;
                 case View.Lock:
                     DrawKeypad();
@@ -197,7 +200,7 @@ namespace GetMentality
                     break;
             }
             if (view != View.Lobby)
-                Control(this, view == View.Basement ? "계단   [ESC]" : "돌아가기   [ESC]", Back)
+                Control(this, "돌아가기   [ESC]", Back)
                     .AddToClassList("lobby-back");
         }
 
@@ -233,21 +236,21 @@ namespace GetMentality
 
         private void Computer()
         {
-            monitor = Panel(loggedIn ? "INFORMATION   /   01" : "STAFF   /   LOGIN");
-            monitor.AddToClassList("laptop");
             if (loggedIn)
-                Control(monitor, "비상대책요령.txt", () => Show(View.Manual));
-            else
             {
-                digits = "";
-                login = Control(monitor, "암호 입력", () =>
-                {
-                    typing = true;
-                    login.text = digits + "│";
-                });
-                login.AddToClassList("login-field");
-                monitor.Add(new Label("ENTER   /   확인"));
+                Spot("비상 상황 대책.txt", 0, 1, 10, 13, () => Show(View.Manual));
+                return;
             }
+            monitor = Panel("STAFF   /   LOGIN");
+            monitor.AddToClassList("laptop");
+            digits = "";
+            login = Control(monitor, "암호 입력", () =>
+            {
+                typing = true;
+                login.text = digits + "│";
+            });
+            login.AddToClassList("login-field");
+            monitor.Add(new Label("ENTER   /   확인"));
             Control(monitor, "FADE", () => Say("일종의 암호인가? 암호 선택은 오묘하네."))
                 .AddToClassList("monitor-note");
             if (inspectedComputer) return;
@@ -281,25 +284,21 @@ namespace GetMentality
             login.text = digits + "│";
         }
 
-        private void Door()
+        private void Door() => Show(View.DoorLock);
+
+        private void Unlock()
         {
             if (!hasKey)
             {
                 Say("잠겨있다. 아날로그 자물쇠도 질색이야.");
                 return;
             }
-            if (unlocked) { Say("잠금이 풀려 있다."); return; }
             unlocked = true;
+            Show(View.DoorLock);
             Say("열쇠가 돌아갔다. 비상발전기실 문이 열렸다.");
         }
 
-        private void Stairs()
-        {
-            if (inspectedStairs) { Show(View.Stairs); return; }
-            inspectedStairs = true;
-            afterDialogue = View.Stairs;
-            Say("계단 몇개 내려간다고 지하인가?");
-        }
+        private void Stairs() => Say("계단 몇개 내려간다고 지하인가?");
 
         private void ReturnToLobby()
         {
@@ -316,18 +315,53 @@ namespace GetMentality
             Say("엘리베이터의 심장이 여깄군.");
         }
 
+        // Manual: 1) three MAIN POWER breakers up, 2) main lever ON, 3) green button.
         private void DrawGenerator()
         {
-            var panel = Panel("B1   /   비상발전기");
-            digits = "";
-            display = new Label("— — — —");
-            panel.Add(display);
-            var keys = new VisualElement();
-            keys.AddToClassList("generator-keys");
-            panel.Add(keys);
-            foreach (var key in "123456789*0←")
-                Control(keys, key.ToString(), () => Press(key));
-            Control(panel, "가동   [ENTER]", () => Press('✓'));
+            if (powered) return;
+            for (var i = 0; i < breakers.Length; i++)
+            {
+                var index = i;
+                var breaker = Spot($"차단기 {i + 1}", 31 + i * 3, 38, 3, 14, () => Breaker(index));
+                breaker.text = breakers[i] ? "▲" : "▼";
+                breaker.AddToClassList("generator-state");
+            }
+            var lever = Spot("메인 레버", 77, 27, 12, 38, Lever);
+            lever.text = leverOn ? "ON" : "OFF";
+            lever.AddToClassList("generator-state");
+            Spot("초록색 버튼", 57, 48, 4.5f, 8, StartGenerator);
+        }
+
+        private void Breaker(int index)
+        {
+            if (leverOn) { Overload(); return; }
+            breakers[index] = !breakers[index];
+            Show(View.Generator);
+        }
+
+        private void Lever()
+        {
+            if (Array.IndexOf(breakers, false) >= 0) { Overload(); return; }
+            leverOn = true;
+            Show(View.Generator);
+        }
+
+        private void StartGenerator()
+        {
+            if (!leverOn) { Overload(); return; }
+            powered = true;
+            Show(View.Basement);
+            AudioSource.PlayClipAtPoint(Resources.Load<AudioClip>("LiftDing"), Vector3.zero);
+            Say("로비로 돌아가자.");
+        }
+
+        private void Overload()
+        {
+            Array.Clear(breakers, 0, breakers.Length);
+            leverOn = false;
+            Show(View.Generator);
+            AudioSource.PlayClipAtPoint(Resources.Load<AudioClip>("DrawerError"), Vector3.zero);
+            Say("순서가 틀렸다. 처음부터 다시 하자.");
         }
 
         private void Elevator(bool reader)
@@ -377,44 +411,9 @@ namespace GetMentality
         {
             if (hasGuide) return;
             hasGuide = true;
-            addGuide(OpenGuide);
+            addGuide();
             Show(current);
-            OpenGuide();
-            guideOverlay.Q(className: "lobby-panel").Insert(1, new Label("인벤토리에 보관했다. [I]"));
-        }
-
-        private void OpenGuide()
-        {
-            if (guideOverlay != null) return;
-            var guide = Panel("건물 설계도");
-            guideOverlay = guide.parent;
-            AddFloor(1, "로비");
-            AddFloor(3, "직원 휴무실");
-            AddFloor(7, "경영, 인사팀");
-            AddFloor(21, "관리층");
-            AddFloor(31, "기계실");
-            AddFloor(35, "편집, 취재부");
-            AddFloor(42, "임원실");
-            AddFloor(48, "국장실");
-            AddFloor(49, "옥상");
-            Control(guide, "접기   [ESC]", CloseGuide);
-
-            void AddFloor(int floor, string destination)
-            {
-                var row = new VisualElement();
-                row.AddToClassList("guide-floor");
-                var number = new Label($"{floor}층");
-                number.AddToClassList("floor-number");
-                row.Add(number);
-                row.Add(new Label(destination));
-                guide.Add(row);
-            }
-        }
-
-        private void CloseGuide()
-        {
-            guideOverlay.RemoveFromHierarchy();
-            guideOverlay = null;
+            Say("안내도를 챙겼다. [I]");
         }
 
         private void Drawer()
@@ -457,6 +456,7 @@ namespace GetMentality
                 pickingMode = PickingMode.Ignore
             };
             item.AddToClassList("inventory-item");
+            var slot = nextSlot();
             slot.Add(item);
             slot.tooltip = "비상발전기실 열쇠";
             Show(View.Desk);
@@ -468,14 +468,6 @@ namespace GetMentality
             display.RemoveFromClassList("denied");
             if (key == '✓' || key == '#')
             {
-                if (current == View.Generator && digits == GeneratorCode)
-                {
-                    powered = true;
-                    Show(View.Basement);
-                    AudioSource.PlayClipAtPoint(Resources.Load<AudioClip>("LiftDing"), Vector3.zero);
-                    Say("로비로 돌아가자.");
-                    return;
-                }
                 if (current == View.Lock && digits == Code)
                 {
                     drawerOpen = true;
@@ -496,10 +488,11 @@ namespace GetMentality
 
         private void Back()
         {
-            if (current == View.Basement) { Stairs(); return; }
+            if (current == View.Basement) { Show(View.Stairs); return; }
             Show(current switch
             {
-                View.Stairs or View.Generator => View.Basement,
+                View.Stairs or View.DoorLock => View.Basement,
+                View.Generator => View.DoorLock,
                 View.Elevator => View.Boarding,
                 View.Manual => View.Computer,
                 View.Lock or View.OpenDrawer or View.Computer => View.Desk,
@@ -509,13 +502,8 @@ namespace GetMentality
 
         internal void HandleInput(Keyboard keyboard)
         {
-            if (guideOverlay != null)
-            {
-                if (keyboard.escapeKey.wasPressedThisFrame) CloseGuide();
-                return;
-            }
             if (keyboard.escapeKey.wasPressedThisFrame && current != View.Lobby) Back();
-            else if (current == View.Lock || current == View.Generator || typing)
+            else if (current == View.Lock || typing)
             {
                 Action<char> input = typing ? LoginKey : Press;
                 if (typing)

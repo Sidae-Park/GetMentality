@@ -94,7 +94,7 @@ namespace GetMentality
         private Image letterPaper;
         private Label letterHint;
         private float letterReveal = -1;
-        private VisualElement cardSpot, inventoryGrid;
+        private VisualElement cardSpot, inventoryGrid, mapView;
         private Button useCardButton;
         private bool cardTaken;
         private VisualElement endingView;
@@ -173,7 +173,7 @@ namespace GetMentality
                 slot.tooltip = $"Empty slot {i + 1}";
                 slot.Add(new Label((i + 1).ToString("00")));
             }
-            useCardButton = Button(panel, "카드키 사용하기", () =>
+            useCardButton = Button(panel, "사용하기", () =>
             {
                 if (!cardTaken || IsDialogueOpen || lobby?.CanUseCard != true) return;
                 SetInventoryOpen(false);
@@ -218,6 +218,11 @@ namespace GetMentality
             var keyboard = Keyboard.current;
             if (keyboard == null || endingView != null) return;
             // The inventory can be opened at any time except during the ending video.
+            if (keyboard.escapeKey.wasPressedThisFrame && mapView != null)
+            {
+                CloseMap();
+                return;
+            }
             if (keyboard.escapeKey.wasPressedThisFrame && IsInventoryOpen)
             {
                 SetInventoryOpen(false);
@@ -279,6 +284,9 @@ namespace GetMentality
         private void RefreshLobbyCursor()
         {
             lobby?.EnableInClassList("lobby-interactive", !IsDialogueOpen && !IsInventoryOpen);
+            // Only the inventory UI stays visible while it is open.
+            var back = lobby?.Q(className: "lobby-back");
+            if (back != null) back.style.display = IsInventoryOpen ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
         private void PlayEndingVideo()
@@ -288,6 +296,7 @@ namespace GetMentality
             var picture = new Image { scaleMode = ScaleMode.ScaleToFit };
             picture.style.flexGrow = 1;
             endingView.Add(picture);
+            Button(endingView, "SKIP   ▶▶", () => EnterLobby(endingPlayer)).AddToClassList("skip-button");
             endingPlayer = gameObject.AddComponent<VideoPlayer>();
             endingPlayer.playOnAwake = false;
             endingPlayer.isLooping = false;
@@ -335,25 +344,44 @@ namespace GetMentality
             endingTexture = null;
             room.style.display = DisplayStyle.None;
             root.EnableInClassList("image-room", true);
-            lobby = new LobbyView(inventoryGrid[1], AddGuide, () => !IsDialogueOpen && !IsInventoryOpen,
+            lobby = new LobbyView(NextSlot, AddGuide, () => !IsDialogueOpen && !IsInventoryOpen,
                 dialogue => { lines = dialogue; ShowDialogueLine(0); });
             root.Insert(root.IndexOf(overlay), lobby);
             RefreshLobbyCursor();
             RefreshNavigation();
         }
 
-        private void AddGuide(Action inspect)
+        // Items fill the inventory in the order they are picked up.
+        private VisualElement NextSlot()
         {
-            var slot = inventoryGrid[2];
-            slot.tooltip = "건물 설계도";
-            var item = Button(slot, "건물 설계도\n[펼쳐보기]", () =>
-            {
-                if (IsDialogueOpen) return;
-                SetInventoryOpen(false);
-                inspect();
-            });
-            item.AddToClassList("guide-paper");
+            foreach (var slot in inventoryGrid.Children())
+                if (slot.Q(className: "inventory-item") == null) return slot;
+            return null;
+        }
+
+        private void AddGuide()
+        {
+            var slot = NextSlot();
+            slot.tooltip = "안내도";
+            var item = new Image { image = Resources.Load<Texture2D>("newmap"), scaleMode = ScaleMode.ScaleToFit };
             item.AddToClassList("inventory-item");
+            item.RegisterCallback<ClickEvent>(_ => OpenMap());
+            slot.Add(item);
+        }
+
+        // Enlarged map shown over the inventory; ESC returns to the inventory.
+        private void OpenMap()
+        {
+            if (IsDialogueOpen || mapView != null) return;
+            mapView = new Image { image = Resources.Load<Texture2D>("newmapinfo"), scaleMode = ScaleMode.ScaleToFit };
+            mapView.AddToClassList("map-view");
+            overlay.Add(mapView);
+        }
+
+        private void CloseMap()
+        {
+            mapView?.RemoveFromHierarchy();
+            mapView = null;
         }
 
         private void RefreshLetter()
@@ -440,7 +468,7 @@ namespace GetMentality
             cardTaken = true;
             letterPaper.image = Resources.Load<Texture2D>("afterget");
             cardSpot.style.display = DisplayStyle.None;
-            var slot = inventoryGrid[0];
+            var slot = NextSlot();
             slot.tooltip = "사원증";
             var card = new Image { image = Resources.Load<Texture2D>("card"), scaleMode = ScaleMode.ScaleToFit, pickingMode = PickingMode.Ignore };
             card.AddToClassList("inventory-item");
@@ -477,6 +505,7 @@ namespace GetMentality
             if (overlay == null) return;
             var changed = IsInventoryOpen != open;
             IsInventoryOpen = open;
+            if (!open) CloseMap();
             useCardButton.style.display = DisplayStyle.None;
             RefreshLobbyCursor();
             overlay.style.display = open ? DisplayStyle.Flex : DisplayStyle.None;
@@ -550,13 +579,15 @@ namespace GetMentality
             letterReveal = -1;
             cardSpot = null;
             inventoryGrid = null;
+            mapView = null;
             endingView = null;
             if (endingPlayer != null) Destroy(endingPlayer);
             if (endingTexture != null) Destroy(endingTexture);
             if (document != null)
             {
                 document.enabled = false;
-                Destroy(document);
+                // Immediate, so OnEnable in the same frame (e.g. recompiling in Play mode) can add a new one.
+                DestroyImmediate(document);
             }
             if (panelSettings != null) Destroy(panelSettings);
         }
