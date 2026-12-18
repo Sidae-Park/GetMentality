@@ -47,6 +47,11 @@ namespace GetMentality
         {
             "인벤토리에 사원증을 넣었다."
         };
+        // Dialogue when the generator key is clicked in the inventory.
+        [SerializeField, TextArea] private string[] inspectKeyLines =
+        {
+            "비상발전기실 열쇠다."
+        };
         // Dialogue when the ID card is clicked in the inventory.
         [SerializeField, TextArea] private string[] inspectCardLines =
         {
@@ -184,6 +189,8 @@ namespace GetMentality
             // The same always-visible control opens and closes the bottom-left tray.
             inventoryButton = Button(root, "INVENTORY  [I]  +", ToggleInventory);
             inventoryButton.AddToClassList("inventory-toggle");
+            // Not focusable, so ENTER (e.g. the laptop password) cannot press it.
+            inventoryButton.focusable = false;
             closeButton = inventoryButton;
 
             // Full-screen letter that slides down from above after the envelope is clicked.
@@ -344,7 +351,7 @@ namespace GetMentality
             endingTexture = null;
             room.style.display = DisplayStyle.None;
             root.EnableInClassList("image-room", true);
-            lobby = new LobbyView(NextSlot, AddGuide, () => !IsDialogueOpen && !IsInventoryOpen,
+            lobby = new LobbyView(NextSlot, AddGuide, InspectKey, () => !IsDialogueOpen && !IsInventoryOpen,
                 dialogue => { lines = dialogue; ShowDialogueLine(0); });
             root.Insert(root.IndexOf(overlay), lobby);
             RefreshLobbyCursor();
@@ -475,6 +482,13 @@ namespace GetMentality
             slot.Add(card);
             slot.RegisterCallback<ClickEvent>(_ => InspectCard());
             lines = cardLines;
+            ShowDialogueLine(0);
+        }
+
+        private void InspectKey()
+        {
+            if (IsDialogueOpen) return;
+            lines = inspectKeyLines;
             ShowDialogueLine(0);
         }
 

@@ -13,7 +13,7 @@ namespace GetMentality
             Stairs, DoorLock, Generator, Reader, Boarding, Elevator
         }
         private const string Code = "3724";
-        private const string NewspaperYear = "201234";
+        private const string NewspaperYear = "20XX";
         private const string LaptopPassword = "15101314";
         private readonly Func<VisualElement> nextSlot;
         private readonly Func<bool> canAct;
@@ -27,17 +27,20 @@ namespace GetMentality
         private readonly bool[] breakers = new bool[3];
         internal bool CanUseCard => current == View.Reader && !cardAccepted;
         internal bool EnteringPassword => typing;
-        private readonly Action addGuide;
+        private readonly Action addGuide, inspectKey;
         private View? afterDialogue;
+        private bool ending, ended;
+        private GameObject engine;
         private Button login;
         private VisualElement monitor;
-        private Label display;
+        private static AudioClip beep;
         private string digits;
 
-        internal LobbyView(Func<VisualElement> nextSlot, Action addGuide, Func<bool> available, Action<string[]> say)
+        internal LobbyView(Func<VisualElement> nextSlot, Action addGuide, Action inspectKey, Func<bool> available, Action<string[]> say)
         {
             this.nextSlot = nextSlot;
             this.addGuide = addGuide;
+            this.inspectKey = inspectKey;
             canAct = available;
             dialogue = say;
             AddToClassList("ending-view");
@@ -54,6 +57,13 @@ namespace GetMentality
 
         internal void DialogueFinished()
         {
+            if (ending)
+            {
+                // The game ends 3 seconds after the last line.
+                ending = false;
+                schedule.Execute(EndGame).StartingIn(3000);
+                return;
+            }
             if (!afterDialogue.HasValue) return;
             var next = afterDialogue.Value;
             afterDialogue = null;
@@ -109,8 +119,8 @@ namespace GetMentality
                 View.Manual => "newbacktxt",
                 View.Lock => "DrawerClosed",
                 View.OpenDrawer => "DrawerOpen",
-                View.Reader => "CardReader",
-                View.Boarding or View.Elevator => "newel",
+                View.Reader => "newcardread",
+                View.Boarding or View.Elevator => "newele",
                 _ => "FrontDesk"
             });
             scene.uv = view == View.Elevator ? new Rect(.12f, .12f, .76f, .76f) : new Rect(0, 0, 1, 1);
@@ -118,7 +128,7 @@ namespace GetMentality
             switch (view)
             {
                 case View.Lobby:
-                    Spot("소파", 0, 60, 15, 28, () => Say("순경 시절에 신세를 좀 졌지.", "돈 많은 회사는 소파도 고급이네."));
+                    Spot("소파", 0, 60, 15, 28, () => Say("순경 시절에 신세를 좀 졌지.", "역시 돈 많은 회사는 소파도 고급이야."));
                     Spot("상자", 16, 61, 9, 18, Newspaper);
                     Spot("상자", 43, 58, 7, 19, Newspaper);
                     Spot("창문", 45, 0, 37, 41, () => Say("지겹게도 비가 내린다."));
@@ -134,7 +144,7 @@ namespace GetMentality
                     Spot("지하 계단", 88, 29, 11, 48, () =>
                     {
                         afterDialogue = View.Choice;
-                        Say("문이 열려있다. 의도가 투명하네.");
+                        Say("문이 열려있다.");
                     });
                     if (returnedFromBasement && !hasGuide) Spot("안내도", 54, 83, 10, 11, TakeGuide);
                     break;
@@ -151,12 +161,13 @@ namespace GetMentality
                     if (!visitedBasement)
                     {
                         visitedBasement = true;
-                        Say("먼지가 가득하네. 쥐는 질색이야.");
+                        Say("지하실도 나쁘지 않네.");
+
                     }
                     break;
                 case View.Stairs:
                     var stairs = Panel("B1   /   계단");
-                    Control(stairs, "로비로 돌아갈까?", ReturnToLobby);
+                    Control(stairs, "로비로 돌아간다", ReturnToLobby);
                     Control(stairs, "지하실에 머문다", () => Show(View.Basement));
                     break;
                 case View.DoorLock:
@@ -172,11 +183,22 @@ namespace GetMentality
                 case View.Boarding:
                     var boarding = Panel("1F   /   엘리베이터");
                     boarding.parent.AddToClassList("boarding");
-                    Control(boarding, "엘리베이터에 탑승한다", () => Show(View.Elevator));
+                    Control(boarding, "엘리베이터에 탑승한다", () =>
+                    {
+                        StopEngine();
+                        PlayElevator();
+                        Show(View.Elevator);
+                    });
                     Control(boarding, "로비에 머문다", () => Show(View.Lobby));
                     break;
                 case View.Elevator:
-                    Spot("CCTV", 82, 5, 8, 12, () => Say("모든 곳에 눈이 달린 상대라...", "해볼만 해."));
+                    // The line plays by itself 3 seconds after boarding.
+                    schedule.Execute(() =>
+                    {
+                        if (current != View.Elevator) return;
+                        ending = true;
+                        Say("모든 곳에 눈이 달린 상대라...", "해볼만 해.");
+                    }).StartingIn(3000);
                     break;
                 case View.Desk:
                     Spot("노트북", 34, 0, 32, 41, InspectLaptop);
@@ -199,7 +221,8 @@ namespace GetMentality
                     Spot("발전기실 열쇠", 39, 31, 24, 23, TakeKey);
                     break;
             }
-            if (view != View.Lobby)
+            // Moving between places uses the button; close-ups of the same place return with ESC.
+            if (view is View.Desk or View.Basement or View.Elevator)
                 Control(this, "돌아가기   [ESC]", Back)
                     .AddToClassList("lobby-back");
         }
@@ -225,7 +248,7 @@ namespace GetMentality
             Show(View.Desk);
             if (visitedDesk) return;
             visitedDesk = true;
-            Say("여기서 일하던 수잔씨와 좋은 추억을 쌓곤 했지.", "말 한번 섞어본적 없지만.");
+            Say("여기서 일하던 수잔씨와 좋은 추억이 많았는데...", "말 한번 섞어본적 없지만.");
         }
 
         private void InspectLaptop()
@@ -251,11 +274,11 @@ namespace GetMentality
             });
             login.AddToClassList("login-field");
             monitor.Add(new Label("ENTER   /   확인"));
-            Control(monitor, "FADE", () => Say("일종의 암호인가? 암호 선택은 오묘하네."))
+            Control(monitor, "FADE", () => Say("노트북 보안은 엉망이네. 암호 선택도 매니악 해."))
                 .AddToClassList("monitor-note");
             if (inspectedComputer) return;
             inspectedComputer = true;
-            Say("또다른 디지털 자물쇠군.");
+            Say("디지털 자물쇠도 질색이야.");
         }
 
         private void LoginKey(char key)
@@ -273,7 +296,7 @@ namespace GetMentality
                 if (digits == "FADE" && !triedFade)
                 {
                     triedFade = true;
-                    Say("메모지는 떼어도 상관없겠네.");
+                    Say("쓸모없는 메모지는 떼버려도 되겠네.", "......", "메모 뒷편에 문구가 적혀있다.", "'4 X 3 = C'", "구구단도 모르는 겉멋쟁이가 만든 암호다.");
                 }
                 digits = "";
                 login.text = "암호 오류   /   다시 입력";
@@ -290,15 +313,16 @@ namespace GetMentality
         {
             if (!hasKey)
             {
-                Say("잠겨있다. 아날로그 자물쇠도 질색이야.");
+                Say("잠겨있다. 구멍에 맞는 열쇠를 찾아보자.");
                 return;
             }
             unlocked = true;
+            AudioSource.PlayClipAtPoint(Resources.Load<AudioClip>("dooropening"), Vector3.zero);
             Show(View.DoorLock);
             Say("열쇠가 돌아갔다. 비상발전기실 문이 열렸다.");
         }
 
-        private void Stairs() => Say("계단 몇개 내려간다고 지하인가?");
+        private void Stairs() => Say("계단 몇개 내려갔다고 지하인가?");
 
         private void ReturnToLobby()
         {
@@ -334,6 +358,7 @@ namespace GetMentality
 
         private void Breaker(int index)
         {
+            Play("switch");
             if (leverOn) { Overload(); return; }
             breakers[index] = !breakers[index];
             Show(View.Generator);
@@ -341,6 +366,7 @@ namespace GetMentality
 
         private void Lever()
         {
+            Play("switch");
             if (Array.IndexOf(breakers, false) >= 0) { Overload(); return; }
             leverOn = true;
             Show(View.Generator);
@@ -348,12 +374,65 @@ namespace GetMentality
 
         private void StartGenerator()
         {
+            Play("button");
             if (!leverOn) { Overload(); return; }
             powered = true;
+            StartEngine();
             Show(View.Basement);
             AudioSource.PlayClipAtPoint(Resources.Load<AudioClip>("LiftDing"), Vector3.zero);
-            Say("로비로 돌아가자.");
+            Say("엘리베이터가 가동됐다.", "로비로 돌아가자.");
         }
+
+        // Engine sound from the generator start until boarding the elevator.
+        private void StartEngine()
+        {
+            var clip = Resources.Load<AudioClip>("engine");
+            if (clip == null) return;
+            clip.LoadAudioData();
+            // Start-up once (0~1.5s), then loop the steady part (1.5~6s) without the fade-out.
+            const float loopStart = 1.5f, loopEnd = 6f;
+            var from = (int)(loopStart * clip.frequency);
+            var count = (int)((loopEnd - loopStart) * clip.frequency);
+            var data = new float[count * clip.channels];
+            clip.GetData(data, from);
+            var loop = AudioClip.Create("EngineLoop", count, clip.channels, clip.frequency, false);
+            loop.SetData(data, 0);
+            engine = new GameObject("Engine");
+            var start = AudioSettings.dspTime + 0.1;
+            var intro = engine.AddComponent<AudioSource>();
+            intro.clip = clip;
+            intro.volume = 0.5f;
+            intro.PlayScheduled(start);
+            intro.SetScheduledEndTime(start + loopStart);
+            var hum = engine.AddComponent<AudioSource>();
+            hum.clip = loop;
+            hum.loop = true;
+            hum.volume = 0.5f;
+            hum.PlayScheduled(start + loopStart);
+        }
+
+        // 2D source: about twice as loud as before, skipping the 2 seconds of silence at the start.
+        private static void PlayElevator()
+        {
+            var clip = Resources.Load<AudioClip>("elevator");
+            if (clip == null) return;
+            clip.LoadAudioData();
+            var source = new GameObject("ElevatorSound").AddComponent<AudioSource>();
+            source.clip = clip;
+            source.volume = 0.2f;
+            source.time = 2f;
+            source.Play();
+            UnityEngine.Object.Destroy(source.gameObject, clip.length);
+        }
+
+        private void StopEngine()
+        {
+            if (engine != null) UnityEngine.Object.Destroy(engine);
+            engine = null;
+        }
+
+        private static void Play(string clip) =>
+            AudioSource.PlayClipAtPoint(Resources.Load<AudioClip>(clip), Vector3.zero);
 
         private void Overload()
         {
@@ -374,13 +453,14 @@ namespace GetMentality
             }
             if (cardAccepted) { Show(View.Boarding); return; }
             Show(View.Reader);
-            Say("카드키를 사용할 수 있겠군.");
+            Say("카드키를 사용할 수 있겠어.");
         }
 
         internal void UseCard()
         {
             if (!CanUseCard) return;
             cardAccepted = true;
+            AudioSource.PlayClipAtPoint(Resources.Load<AudioClip>("beep"), Vector3.zero);
             Show(View.Reader);
         }
 
@@ -397,14 +477,6 @@ namespace GetMentality
             body.AddToClassList("lock-body");
             status.Add(body);
             status.Add(new Label(cardAccepted ? "OPEN" : "LOCKED"));
-            if (cardAccepted)
-                Control(targets, "문 열기", () => Show(View.Boarding)).AddToClassList("reader-action");
-            else
-            {
-                var hint = new Label("[I]  인벤토리에서 카드키 선택");
-                hint.AddToClassList("reader-action");
-                targets.Add(hint);
-            }
         }
 
         private void TakeGuide()
@@ -413,7 +485,7 @@ namespace GetMentality
             hasGuide = true;
             addGuide();
             Show(current);
-            Say("안내도를 챙겼다. [I]");
+            Say("층별 안내도를 인벤토리에 넣었다. ");
         }
 
         private void Drawer()
@@ -432,9 +504,6 @@ namespace GetMentality
         private void DrawKeypad()
         {
             digits = "";
-            display = new Label("— — — —") { pickingMode = PickingMode.Ignore };
-            display.AddToClassList("drawer-display");
-            targets.Add(display);
             // Key centers on the 1671 x 941 closed drawer, relative to the fitted image.
             const string layout = "123456789*0#";
             for (var i = 0; i < layout.Length; i++)
@@ -459,13 +528,14 @@ namespace GetMentality
             var slot = nextSlot();
             slot.Add(item);
             slot.tooltip = "비상발전기실 열쇠";
+            slot.RegisterCallback<ClickEvent>(_ => inspectKey());
             Show(View.Desk);
-            Say("비상발전기실 열쇠를 챙겼다.");
+            Say("비상발전기실 열쇠를 인벤토리에 넣었다.");
         }
 
         private void Press(char key)
         {
-            display.RemoveFromClassList("denied");
+            Beep();
             if (key == '✓' || key == '#')
             {
                 if (current == View.Lock && digits == Code)
@@ -475,15 +545,26 @@ namespace GetMentality
                     return;
                 }
                 digits = "";
-                display.text = "암호 오류";
-                display.AddToClassList("denied");
                 AudioSource.PlayClipAtPoint(Resources.Load<AudioClip>("DrawerError"), Vector3.zero);
                 return;
             }
             if (key == '*') digits = "";
             else if (key == '←') digits = digits.Substring(0, Math.Max(0, digits.Length - 1));
             else if (digits.Length < Code.Length) digits += key;
-            display.text = digits.PadRight(Code.Length, '—');
+        }
+
+        private static void Beep()
+        {
+            if (beep == null)
+            {
+                const int rate = 44100;
+                var samples = new float[rate / 12];
+                for (var i = 0; i < samples.Length; i++)
+                    samples[i] = Mathf.Sin(2 * Mathf.PI * 1500 * i / rate) * 0.3f * (1 - (float)i / samples.Length);
+                beep = AudioClip.Create("Beep", samples.Length, 1, rate, false);
+                beep.SetData(samples, 0);
+            }
+            AudioSource.PlayClipAtPoint(beep, Vector3.zero);
         }
 
         private void Back()
@@ -500,8 +581,18 @@ namespace GetMentality
             });
         }
 
+        private void EndGame()
+        {
+            ended = true;
+            var fade = new VisualElement();
+            fade.AddToClassList("game-end");
+            parent.Add(fade);
+            fade.schedule.Execute(() => fade.AddToClassList("shown")).StartingIn(50);
+        }
+
         internal void HandleInput(Keyboard keyboard)
         {
+            if (ended) return;
             if (keyboard.escapeKey.wasPressedThisFrame && current != View.Lobby) Back();
             else if (current == View.Lock || typing)
             {
